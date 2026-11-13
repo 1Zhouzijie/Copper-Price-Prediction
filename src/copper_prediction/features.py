@@ -13,9 +13,12 @@ from .config import (
     CORR_WINDOW,
     NODE_FEATURE_DIM,
     TOP_K_EDGES,
+    WIDTH_STATE_FEATURE_DIM,
     GraphSpec,
     NodeSpec,
 )
+
+DEFAULT_EOI_PUBLICATION_LAG = 1
 
 
 def _column(frame: pd.DataFrame, *candidates: str) -> pd.Series | None:
@@ -115,8 +118,15 @@ def inventory_features(frame: pd.DataFrame) -> pd.DataFrame:
     return features.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
-def copper_cnn_features(copper_frame: pd.DataFrame) -> pd.DataFrame:
+def copper_cnn_features(
+    copper_frame: pd.DataFrame,
+    eoi_publication_lag: int = DEFAULT_EOI_PUBLICATION_LAG,
+    eoi_feature_enabled: bool = True,
+) -> pd.DataFrame:
     """Build the 10 copper features used by the one-dimensional CNN branch."""
+
+    if eoi_publication_lag < 0:
+        raise ValueError("eoi_publication_lag must be nonnegative")
 
     frame = copper_frame.sort_index()
     open_ = _required_column(frame, "open")
@@ -125,6 +135,11 @@ def copper_cnn_features(copper_frame: pd.DataFrame) -> pd.DataFrame:
     close = _required_column(frame, "close", "settlement")
     volume = _column(frame, "volume", "vol")
     open_interest = _column(frame, "open_interest", "openinterest", "oi")
+    available_open_interest = (
+        None
+        if open_interest is None
+        else open_interest.shift(eoi_publication_lag)
+    )
     prev_close = close.shift(1)
 
     features = pd.DataFrame(index=frame.index)
@@ -138,10 +153,16 @@ def copper_cnn_features(copper_frame: pd.DataFrame) -> pd.DataFrame:
     features["lower_shadow"] = _safe_divide(np.minimum(open_, close) - low, prev_close)
     features["volume_change"] = _safe_log_ratio(volume, volume.shift(1) if volume is not None else None, frame.index)
     features["oi_change"] = _safe_log_ratio(
-        open_interest,
-        open_interest.shift(1) if open_interest is not None else None,
+        available_open_interest,
+        (
+            available_open_interest.shift(1)
+            if available_open_interest is not None
+            else None
+        ),
         frame.index,
     )
+    if not eoi_feature_enabled:
+        features["oi_change"] = 0.0
     return features.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
@@ -158,10 +179,59 @@ def build_cnn_matrix_from_features(
     return matrix
 
 
-def build_cnn_matrix(copper_frame: pd.DataFrame, end_date: pd.Timestamp, window: int = CNN_WINDOW) -> np.ndarray:
+def build_width_state_features_from_precomputed(
+    feature_frame: pd.DataFrame,
+    end_date: pd.Timestamp,
+    window: int = CNN_WINDOW,
+) -> np.ndarray:
+    """Build causal range and volatility state features for the width branch."""
+
+    recent = _last_window(feature_frame, end_date, window)
+    ranges = recent["range"].to_numpy(dtype=np.float64)
+    intraday_return = float(recent["intraday_ret"].iloc[-1])
+    close_returns = recent["close_ret"].to_numpy(dtype=np.float64)
+    latest_range = float(ranges[-1])
+    epsilon = np.finfo(np.float32).eps
+
+    def safe_ratio(value: float, denominator: float) -> float:
+        return value / max(abs(denominator), epsilon)
+
+    state = np.concatenate(
+        [
+            ranges,
+            np.asarray(
+                [
+                    abs(intraday_return),
+                    safe_ratio(latest_range, float(np.mean(ranges[-5:]))),
+                    safe_ratio(latest_range, float(np.mean(ranges))),
+                    float(np.std(close_returns[-5:], ddof=0)),
+                    float(np.std(close_returns, ddof=0)),
+                ],
+                dtype=np.float64,
+            ),
+        ]
+    ).astype(np.float32)
+    if state.shape != (WIDTH_STATE_FEATURE_DIM,):
+        raise ValueError(
+            f"expected width-state vector {(WIDTH_STATE_FEATURE_DIM,)}, got {state.shape}"
+        )
+    return state
+
+
+def build_cnn_matrix(
+    copper_frame: pd.DataFrame,
+    end_date: pd.Timestamp,
+    window: int = CNN_WINDOW,
+    eoi_publication_lag: int = DEFAULT_EOI_PUBLICATION_LAG,
+    eoi_feature_enabled: bool = True,
+) -> np.ndarray:
     """Return one CNN matrix with shape (10, window)."""
 
-    features = copper_cnn_features(copper_frame)
+    features = copper_cnn_features(
+        copper_frame,
+        eoi_publication_lag=eoi_publication_lag,
+        eoi_feature_enabled=eoi_feature_enabled,
+    )
     return build_cnn_matrix_from_features(features, end_date, window)
 
 

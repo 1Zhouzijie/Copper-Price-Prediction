@@ -9,6 +9,7 @@ NodeType = Literal["financial", "inventory"]
 
 CNN_WINDOW = 20
 CNN_FEATURE_DIM = 10
+WIDTH_STATE_FEATURE_DIM = CNN_WINDOW + 5
 NODE_FEATURE_DIM = 8
 CORR_WINDOW = 60
 TOP_K_EDGES = 5

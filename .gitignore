@@ -21,6 +21,7 @@ __pycache__/
 
 # Virtual environments
 .venv/
+.venv-multiday/
 venv/
 env/
 ENV/
@@ -56,7 +57,7 @@ tmp/
 temp/
 
 # Training outputs, experiment trackers, and model checkpoints
-outputs/
+
 checkpoints/
 runs/
 wandb/
@@ -75,6 +76,26 @@ data/raw/*
 data/cache/
 data/interim/
 data/processed/
+data/leading/cache/
+data/leading/pilot/
+data/licensed/
 
 # Locally stored third-party research papers
 /文献/
+
+# Local research inputs and per-observation experiment outputs
+/data/*
+!/data/raw/
+/outputs/
+/reports/*
+!/reports/WIDTH_TRADING_PROTOCOL_20261030.md
+!/reports/DIRECTION_ALIGNMENT_PROTOCOL_20261030.md
+/notebooks/
+/思路/
+*.npz
+*.joblib
+
+# Local working notes
+/AGENTS.md
+/CODEX_HANDOFF.md
+/README.research.md

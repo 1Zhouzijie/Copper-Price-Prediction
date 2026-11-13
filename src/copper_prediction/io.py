@@ -8,7 +8,7 @@ import re
 
 import pandas as pd
 
-from .config import GraphSpec, NodeSpec, default_graph_specs
+from .config import COPPER_NODE_NAME, GraphSpec, NodeSpec, default_graph_specs
 
 
 def safe_node_filename(node_name: str) -> str:
@@ -119,3 +119,31 @@ def load_asset_frames(
         joined = "\n  - ".join(missing)
         raise FileNotFoundError(f"missing CSV data for nodes:\n  - {joined}")
     return frames
+
+
+def load_copper_frame(
+    raw_dir: Path,
+    manifest_path: Path | None = None,
+) -> pd.DataFrame:
+    """Load only the target copper frame for a graph-free model."""
+
+    manifest = read_manifest(manifest_path) if manifest_path else {}
+    path = manifest.get(COPPER_NODE_NAME)
+    if path is None:
+        path = next(
+            (
+                candidate
+                for candidate in candidate_paths(raw_dir, COPPER_NODE_NAME)
+                if candidate.exists()
+            ),
+            None,
+        )
+    if path is None or not path.exists():
+        expected = ", ".join(
+            str(candidate)
+            for candidate in candidate_paths(raw_dir, COPPER_NODE_NAME)[:2]
+        )
+        raise FileNotFoundError(
+            f"missing CSV data for {COPPER_NODE_NAME} (expected one of: {expected})"
+        )
+    return read_node_csv(path)

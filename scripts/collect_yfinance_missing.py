@@ -20,10 +20,6 @@ import os
 import pandas as pd
 
 
-proxy = "http://127.0.0.1:7890"
-os.environ["HTTP_PROXY"] = proxy
-os.environ["HTTPS_PROXY"] = proxy
-
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:

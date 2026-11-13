@@ -1,6 +1,11 @@
-numpy>=2.0
-pandas>=2.0
-scipy>=1.10
-torch>=2.2
-akshare>=1.18
-yfinance>=0.2
+# Research environment for Python 3.12 (CPU or a compatible PyTorch GPU build).
+-e .[plots,test]
+numpy==1.26.4
+pandas==2.2.2
+scipy==1.13.1
+torch==2.6.0
+scikit-learn==1.5.1
+joblib==1.4.2
+xgboost==3.1.1
+matplotlib==3.10.6
+pytest==7.4.4

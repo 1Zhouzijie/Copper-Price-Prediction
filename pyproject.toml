@@ -5,15 +5,28 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "copper-price-prediction"
 version = "0.1.0"
-description = "CNN and three-GAE model for copper interval price prediction."
-requires-python = ">=3.9"
+description = "Rolling benchmarks for next-day copper price interval forecasting."
+authors = [{name = "周子杰"}]
+requires-python = ">=3.10"
 dependencies = [
-    "numpy>=2.0",
-    "pandas>=2.0",
-    "scipy>=1.10",
-    "torch>=2.2",
+    "numpy>=1.26.4,<3",
+    "pandas>=2.2,<3",
+    "scipy>=1.13,<2",
+    "torch>=2.6,<3",
+    "scikit-learn>=1.5,<2",
+    "joblib>=1.4,<2",
+    "xgboost>=3.1,<4",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.4"]
+plots = ["matplotlib>=3.9"]
+collection = [
     "akshare>=1.18",
     "yfinance>=0.2",
+    "requests>=2.31",
+    "tushare>=1.4",
+    "pyarrow>=15.0",
 ]
 
 [tool.setuptools]
