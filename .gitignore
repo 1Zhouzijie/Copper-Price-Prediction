@@ -1,101 +1,52 @@
-# macOS / Windows
-.DS_Store
-Thumbs.db
-
-# IDE and editor settings
-.idea/
-.vscode/
-*.iml
-*.swp
-*.swo
-
-# Python bytecode and caches
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.tox/
-.nox/
-
-# Virtual environments
-.venv/
-.venv-multiday/
-venv/
-env/
-ENV/
-
-# Packaging and build artifacts
-build/
-dist/
-.eggs/
-*.egg
-*.egg-info/
-
-# Test and coverage reports
-.coverage
-.coverage.*
-coverage.xml
-htmlcov/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# Local configuration and secrets
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-
-# Logs and temporary files
-*.log
-*.tmp
-*.temp
-tmp/
-temp/
-
-# Training outputs, experiment trackers, and model checkpoints
-
-checkpoints/
-runs/
-wandb/
-mlruns/
-*.pt
-*.pth
-*.ckpt
-*.onnx
-
-# Locally collected market data (keep the directory structure in Git)
-data/raw/*
-!data/raw/.gitkeep
-!data/raw/README.md
-
-# Generated data caches (data/manifest.csv remains available to track)
-data/cache/
-data/interim/
-data/processed/
-data/leading/cache/
-data/leading/pilot/
-data/licensed/
-
-# Locally stored third-party research papers
-/文献/
-
-# Local research inputs and per-observation experiment outputs
-/data/*
-!/data/raw/
+# Research-only files and licensed data
+/data/
+/private/
+/reports/
 /outputs/
-/reports/*
-!/reports/WIDTH_TRADING_PROTOCOL_20261030.md
-!/reports/DIRECTION_ALIGNMENT_PROTOCOL_20261030.md
 /notebooks/
+/文献/
 /思路/
-*.npz
-*.joblib
-
-# Local working notes
 /AGENTS.md
 /CODEX_HANDOFF.md
 /README.research.md
+*.csv
+*.csv.gz
+*.tsv
+*.xlsx
+*.xls
+*.parquet
+*.npz
+*.npy
+*.pt
+*.pth
+*.joblib
+*.ckpt
+*.onnx
+!/results/prediction_summary.csv
+!/results/trading_summary.csv
+
+# Environments and generated files
+.venv*/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+tmp/
+temp/
+*.log
+
+# Editors and local credentials
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.pem
+*.key

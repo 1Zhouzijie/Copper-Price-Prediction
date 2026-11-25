@@ -1,37 +1,28 @@
-# LME 铜价的次日交易区间预测
+# Forecasting Copper Price Ranges and Testing Trading Strategies
 
-**作者：周子杰** · [GitHub 主页](https://github.com/1Zhouzijie)
+[Zhou Zijie](https://github.com/1Zhouzijie)
 
-今天收盘后，能否估计明天铜价的波动范围？在 1,200 个历史评价日上，仅使用最近 20 个交易日振幅的 **Ridge 回归**取得了最低的半长预测误差，MAE 为 **0.2816 个百分点**，预测与实际半长的相关系数为 **0.5135**。区间中心较难预测，六类模型中最高的中心相关系数为 0.0379。
+## Project Background
 
-[预测与回测结果](results/README.md) · [复现实验](docs/reproduce.md) · [分位数与跨市场风险研究](docs/research-history.md)
+Two trading days can end at the same copper price even if the price barely moves on one day and swings widely on the other. This project forecasts how far apart the next day's high and low will be on the London Metal Exchange (LME). At each close, we use the past 20 trading days of copper price ranges to forecast the **relative half-range**. We calculate it by dividing tomorrow's high–low spread by twice today's closing price. We test whether data from other copper exchanges, financial markets, copper miners and downstream firms improve that forecast.
 
-## 预测什么
+We then ask whether a more accurate range forecast helps select more profitable trades. The range-based strategies use the same forecasts for the closing price, the center of the high–low range and the direction of the next day's open-to-close return. Only the predicted half-range varies. To decide whether to enter, each strategy measures the distance between the forecast close and the forecast center in units of its predicted half-range. A smaller distance makes the trade more likely to qualify. On qualifying days, the direction signal determines whether to buy or sell short at the open. Each position is closed at the end of the session.
 
-以当日收盘价为基准，将次日最低价和最高价分别换算成收益率。两个端点的平均值为**中心**，两者之差的一半为**半长**。例如，今天收于 100，明天在 98 至 103 之间交易，实际端点收益率便是 −2% 和 +3%，中心为 +0.5%，半长为 2.5%。
+## Main Results
 
-实验按时间向前滚动。六个评价期各含 200 个预测起点，从 2021 年 2 月 17 日至 2025 年 11 月 17 日。每折仅用训练期拟合模型和标准化参数，用随后 126 日选择参数或训练轮次，模型冻结至该折评价结束。这些日期用于历史开发比较。
+**Forecast accuracy.** Ridge regression using the past 20 trading days of LME copper price ranges was the **strongest baseline** for predicting the next day's relative half-range. Across six rolling evaluation periods covering 1,200 trading days, it had the lowest mean absolute error (MAE) among the baselines (**0.281551 percentage points**) and the highest Pearson correlation (**0.5135**). A multiscale convolutional neural network (CNN), trained with auxiliary data from Shanghai and COMEX copper and calibrated on the training sample, reduced MAE to **0.274879**. Replacing 20 individual lag weights with eight weights and adding short convolutional filters brought MAE down to **0.273891**. With this architecture and the New York Stock Exchange holiday calendar held fixed, adding a learned combination of eight downstream firms' stock returns to the sector's median volatility reduced MAE from **0.272951 to 0.271461**. The error fell in five of the six periods. [Forecast results](results/prediction_summary.csv)
 
-![六类模型预测次日半长与中心的平均绝对误差和相关系数](results/benchmark.png)
+**Trading performance.** At a **20% participation budget**, the CNN with market inputs and Ridge each traded 240 days. After a round-trip cost of 5 basis points per trade, their cumulative net returns were **+16.74%** and **+14.31%**, respectively. The difference was 2.43 percentage points, with a paired 95% confidence interval of **[−11.03, +18.64] percentage points**. At a **25% budget**, the same two strategies returned **+5.03%** and **+6.62%**, respectively. [Backtest results](results/trading_summary.csv)
 
-## 预测误差与交易结果
+## Reproduction Example
 
-| 比较 | 六个评价期的结果 |
-| --- | --- |
-| 半长预测 | 20 日历史均值的 MAE 为 0.3022 个百分点，原五参数网格 Ridge 为 **0.2816**，随机森林为 0.2840，CNN 为 0.2984。随机森林相对 Ridge 的误差差为 +0.00245 个百分点，配对 95% 区间为 [−0.00293, +0.00730]。 |
-| 中心预测 | 随机森林的 MAE 为 **0.6019** 个百分点，固定预测零收益为 0.6032。两者之差为 −0.00133 个百分点，配对 95% 区间为 [−0.00522, +0.00304]。 |
-| 宽度选日 | 按原规则，点预测在三种预测区间内的天数均为 1,200 天。按次日开盘建仓、收盘平仓、每笔往返 5 基点模拟，四组累计净收益均为 **−79.71%**。将校准期参与率设为 50% 后，Ridge 宽度策略交易 605 次，累计 −56.91%，按相同方向每日半仓为 −53.77%。 |
-
-逐折指标、配对区间，以及固定交易日期后更换多空方向的结果均可下载为 CSV。[查看六类模型和四组策略的完整比较](results/README.md)
-
-## 运行示例
-
-在 Python 3.12 虚拟环境中，从仓库根目录执行以下命令。示例在本地生成合成行情，构造 10 通道、20 日的输入窗口，并运行模型前向计算。
+This example trains the CNN using LME data alone and backtests it alongside Ridge and the 20-day mean. From the repository root, use Python 3.12 and a licensed daily CSV at `data/raw/lme.csv` with columns `date,open,high,low,close,volume`. Include all LME trading days from 2015-01-05 through 2025-11-18, plus at least 20 earlier sessions, in ascending date order.
 
 ```bash
 python -m pip install -r requirements.txt
-python -B scripts/smoke_features.py
-python -B scripts/smoke_forward.py
+python -m forecasting.prepare --csv data/raw/lme.csv
+python -m forecasting.train --output outputs/copper.csv
+python -m trading.backtest --width copper=outputs/copper.csv --out outputs/trading/copper
 ```
 
-使用自己的授权 LME 铜日线，可从 CSV 重建样本、重新拟合 Ridge，并运行六类模型的滚动比较。所需字段、日期覆盖、训练命令及输出文件见[复现指南](docs/reproduce.md)。
+The daily forecasts are in `outputs/copper.csv`. Returns, drawdowns and Sharpe ratios by participation budget are in `outputs/trading/copper/accounts.csv`.

@@ -1,6 +1,7 @@
 """Matched historical rolling benchmarks for next-day half-width and center.
 
 Run prepare, then classical/neural (independently), then summarize and audit.
+For the single-channel trading baseline alone, run prepare then width-expert.
 Only T is used to fit parameters/scalers; V selects hyperparameters/checkpoints.
 Cfit/Cval from the old protocol remain unused. No evaluation labels tune models.
 """
@@ -16,8 +17,6 @@ import platform
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))
 import joblib
 import numpy as np
 import pandas as pd
@@ -30,12 +29,12 @@ from torch import nn
 from torch.nn import functional as F
 import xgboost
 from xgboost import XGBRegressor
-from copper_prediction.model import CopperIntervalPredictor, CopperIntervalPredictorConfig
-from copper_prediction.width_quantiles import seed_all
-from copper_prediction.features import copper_cnn_features, build_cnn_matrix_from_features, build_target
+from .interval_cnn import IntervalCNN
+from ..data import seed_all, copper_cnn_features, build_cnn_matrix_from_features, build_target
 
-CONFIG = ROOT / 'configs/interval_model_benchmark_20261028.json'
-CFG = json.loads(CONFIG.read_text(encoding='utf-8'))
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ROOT / 'forecasting/protocol.json'
+CFG = json.loads(CONFIG.read_text(encoding='utf-8'))['benchmark']
 SOURCE = ROOT / CFG['source']
 OUT = ROOT / CFG['output']
 TARGETS = ['width', 'center']
@@ -105,7 +104,7 @@ def prepare():
         assert not set(f['T']) & set(f['V']) and not set(f['V']) & set(f['E'])
     # Independently reconstruct the saved feature/label arrays from the sealed raw prefix.
     raw = pd.read_csv(SOURCE / 'raw_prefix.csv', parse_dates=['date']).set_index('date')
-    feat = copper_cnn_features(raw, eoi_publication_lag=1, eoi_feature_enabled=False)
+    feat = copper_cnn_features(raw)
     x = np.stack([build_cnn_matrix_from_features(feat, pd.Timestamp(str(d))) for d in a['dates']])
     y = np.stack([build_target(raw, pd.Timestamp(str(d))) for d in a['dates']])
     np.testing.assert_array_equal(x, a['x'])
@@ -119,8 +118,8 @@ def prepare():
         runtime=dict(python=sys.version, sklearn=sklearn.__version__, numpy=np.__version__,
                      pandas=pd.__version__, xgboost=xgboost.__version__, torch=torch.__version__,
                      device=torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')))
-    paths = [CONFIG, Path(__file__), ROOT/'src/copper_prediction/model.py',
-             ROOT/'src/copper_prediction/features.py', ROOT/'src/copper_prediction/width_quantiles.py',
+    paths = [CONFIG, Path(__file__), ROOT/'forecasting/baselines/interval_cnn.py',
+             ROOT/'forecasting/data.py',
              SOURCE/'data.npz', SOURCE/'protocol.json', SOURCE/'raw_prefix.csv', OUT/'protocol.json']
     dump(OUT/'input_seal.json', {p.relative_to(ROOT).as_posix(): digest(p) for p in paths})
     dump(OUT/'preflight.json', dict(samples=2749, evaluation_dates=1200,
@@ -288,7 +287,7 @@ def neural_cnn(a, old, folds, device):
             d=OUT/f'fold{fold:02d}'/'CNN_joint'/f'seed{seed}';d.mkdir(parents=True,exist_ok=True)
             if (d/'complete.json').exists():continue
             started=time.time();seed_all(seed)
-            net=CopperIntervalPredictor(CopperIntervalPredictorConfig(**old['model_config'])).to(device)
+            net=IntervalCNN(old['model_config']).to(device)
             opt=torch.optim.AdamW(net.parameters(),lr=CFG['lr'],weight_decay=CFG['cnn_weight_decay'])
             xt=torch.tensor(z[f['T']],device=device);yt=torch.tensor(a['y'][f['T']],device=device)
             xv=torch.tensor(z[f['V']],device=device)
@@ -327,6 +326,47 @@ def neural():
     device='cuda' if torch.cuda.is_available() else 'cpu'
     neural_cnn(a,old,folds,device)
     neural_mlp(a,folds,device)
+
+
+def width_expert_forecasts(a, folds, device):
+    """Average the five validation-selected CNN half-ranges for each trading date."""
+    forecasts = []
+    for fold, split in enumerate(folds, 1):
+        indices = np.concatenate([split['Cval'], split['E']])
+        stages = np.repeat(['Cval', 'E'], [len(split['Cval']), len(split['E'])])
+        widths = []
+        for seed in CFG['seeds']:
+            path = OUT / f'fold{fold:02d}' / 'CNN_joint' / f'seed{seed}' / 'width.pt'
+            # The project's own checkpoint includes the fitted NumPy scaler.
+            state = torch.load(path, map_location='cpu', weights_only=False)
+            net = IntervalCNN(state['config']).to(device)
+            net.load_state_dict(state['model'])
+            net.eval()
+            x = (a['x'][indices] - state['mean'][None, :, None]) / state['std'][None, :, None]
+            with torch.inference_mode():
+                batches = torch.as_tensor(x, dtype=torch.float32).split(256)
+                bounds = torch.cat([net(batch.to(device)).cpu() for batch in batches]).numpy()
+            widths.append((bounds[:, 1] - bounds[:, 0]) / 2)
+        predicted = np.mean(widths, axis=0)
+        if not np.isfinite(predicted).all() or (predicted <= 0).any():
+            raise ValueError(f'Invalid half-range in fold {fold}')
+        forecasts.append(pd.DataFrame(dict(fold=fold, stage=stages, date=a['dates'][indices],
+                                            target_date=a['target_dates'][indices], predicted=predicted)))
+    return pd.concat(forecasts, ignore_index=True)
+
+
+def width_expert():
+    verify_seal()
+    a, protocol, folds = load()
+    torch.set_num_threads(4)
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    # Use the original joint training loss, seed sequence and validation selection.
+    # Completed CNN fits can also be reused by the full neural benchmark.
+    neural_cnn(a, protocol, folds, device)
+    forecasts = width_expert_forecasts(a, folds, device)
+    output = OUT / 's3_width_expert.csv'
+    forecasts.to_csv(output, index=False)
+    print(f'Saved {len(forecasts)} calibration and evaluation forecasts to {output}', flush=True)
 
 
 def summarize():
@@ -412,7 +452,7 @@ def audit():
                         pred=all_pred[ix]
                     else:
                         s=torch.load(OUT/f'fold{fold:02d}'/'CNN_joint'/f'seed{seed}'/f'{name}.pt',map_location='cpu',weights_only=False)
-                        net=CopperIntervalPredictor(CopperIntervalPredictorConfig(**s['config'])).to(device);net.load_state_dict(s['model']);net.eval()
+                        net=IntervalCNN(s['config']).to(device);net.load_state_dict(s['model']);net.eval()
                         z=(a['x']-s['mean'][None,:,None])/s['std'][None,:,None]
                         with torch.no_grad():
                             all_bounds=np.concatenate([net(torch.tensor(z[j:j+256],device=device,dtype=torch.float32)).cpu().numpy() for j in range(0,len(z),256)])
@@ -446,6 +486,6 @@ def audit():
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('phase',choices=['prepare','classical','neural','summarize','audit'])
+    parser=argparse.ArgumentParser();parser.add_argument('phase',choices=['prepare','classical','neural','width-expert','summarize','audit'])
     args=parser.parse_args()
-    globals()[args.phase]()
+    globals()[args.phase.replace('-', '_')]()

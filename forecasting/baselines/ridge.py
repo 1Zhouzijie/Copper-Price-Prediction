@@ -9,7 +9,7 @@ import sys
 import numpy as np
 
 
-DEFAULT_INPUT = Path(__file__).resolve().parents[1] / "outputs/experiments/width_quantile_20261018"
+DEFAULT_INPUT = Path(__file__).resolve().parents[2] / "outputs/experiments/width_quantile_20261018"
 PENALTIES = (0.01, 0.1, 1.0, 10.0, 100.0)
 WIDTH_FLOOR = 1e-6
 
@@ -82,12 +82,12 @@ def reproduce(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT,
-                        help="Directory containing data.npz and protocol.json from prepare_interval_inputs.py")
+                        help="Directory containing data.npz and protocol.json from python -m forecasting.prepare")
     args = parser.parse_args()
     required = [args.input_dir / name for name in ("data.npz", "protocol.json")]
     for path in required:
         if not path.is_file():
-            parser.error(f"Missing {path}. Run prepare_interval_inputs.py first.")
+            parser.error(f"Missing {path}. Run python -m forecasting.prepare first.")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("fold", "model", "n_eval", "alpha", "mae_pp", "corr"))
     writer.writerows(reproduce(args.input_dir))

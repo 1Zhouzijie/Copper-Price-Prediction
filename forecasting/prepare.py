@@ -1,28 +1,23 @@
 """Prepare the historical interval benchmarks from a user-supplied daily OHLCV file."""
 
 import argparse
-from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
-import sys
 import tempfile
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+from .data import build_cnn_matrix_from_features, build_target, copper_cnn_features, make_folds
 
-from copper_prediction.features import build_cnn_matrix_from_features, build_target, copper_cnn_features
-from copper_prediction.model import CopperIntervalPredictorConfig
-from copper_prediction.width_quantiles import make_folds
+ROOT = Path(__file__).resolve().parents[1]
+PROTOCOL = Path(__file__).with_name("protocol.json")
 
 
 def prepare(csv_path):
-    config_dir = ROOT / "configs"
-    config = json.loads((config_dir / "width_quantile_20261018.json").read_text(encoding="utf-8"))
-    benchmark = json.loads((config_dir / "interval_model_benchmark_20261028.json").read_text(encoding="utf-8"))
+    settings = json.loads(PROTOCOL.read_text(encoding="utf8"))
+    config, benchmark = settings["rolling"], settings["benchmark"]
     output = ROOT / benchmark["source"]
     if output.exists():
         raise FileExistsError(f"Input cache already exists: {output}. Use the prepared cache or a fresh checkout.")
@@ -47,7 +42,7 @@ def prepare(csv_path):
     if raw.index.get_loc(origins[0]) < 20:
         raise ValueError("Supply at least 20 trading days before the first origin for features and previous closes.")
 
-    features = copper_cnn_features(raw, eoi_publication_lag=1, eoi_feature_enabled=False)
+    features = copper_cnn_features(raw)
     x = np.stack([build_cnn_matrix_from_features(features, day) for day in origins])
     y = np.stack([build_target(raw, day) for day in origins])
     target_dates = raw.index[raw.index.get_indexer(origins) + 1]
@@ -69,10 +64,10 @@ def prepare(csv_path):
             "indices": {stage: [int(idx[0]), int(idx[-1] + 1)] for stage, idx in fold.items()},
             "dates": fold_dates,
         })
-    model = CopperIntervalPredictorConfig(
-        model_variant="cnn_only", cnn_normalization="none", width_specialist=True, width_specialist_channels=(5,)
-    )
-    protocol = dict(config, folds=fold_records, model_config=asdict(model))
+    # The original width expert uses the range channel and the unnormalized CNN.
+    model_config = dict(model_variant="cnn_only", cnn_normalization="none",
+                        width_specialist=True, width_specialist_channels=[5])
+    protocol = dict(config, folds=fold_records, model_config=model_config)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
