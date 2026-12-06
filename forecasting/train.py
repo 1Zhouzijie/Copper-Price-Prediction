@@ -1,4 +1,4 @@
-"""Train the copper half-range CNN on rolling folds prepared by forecasting.prepare."""
+"""Train a half-range CNN or interval baseline on the same six LME rolling folds."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 from .cnn import fit_fold
+from .baselines.interval import MODELS, auxiliary_intervals, fit_interval_fold
 from .signals import sector_slots
 
 
@@ -27,7 +28,7 @@ def indexed_csv(path):
     return frame
 
 
-def auxiliary_task(prices, start, end, exchange):
+def auxiliary_prices(prices, start, end, exchange):
     # The final COMEX close on the LME cutoff date has not yet been observed.
     known = (prices.index < end) if exchange == "comex" else (prices.index <= end)
     sample = prices.loc[(prices.index >= start) & known, ["high", "low", "close"]]
@@ -35,6 +36,10 @@ def auxiliary_task(prices, start, end, exchange):
         raise ValueError(f"Insufficient or invalid {exchange} OHLC observations.")
     if (sample.high < sample.close).any() or (sample.low > sample.close).any():
         raise ValueError(f"{exchange} high and low must enclose close.")
+    return sample
+
+
+def auxiliary_task(sample):
     daily = (sample.high - sample.low).to_numpy()[1:] / (2 * sample.close.to_numpy()[:-1])
     windows, targets = sliding_window_view(daily, 20)[:-1], daily[20:]
     unit = np.median(windows[:, -1])
@@ -65,14 +70,19 @@ def run(args):
         raise ValueError("Supply --sector with one external --signals method.")
     if (args.shfe is None) != (args.comex is None):
         raise ValueError("Supply both --shfe and --comex for cross-exchange training.")
+    if args.model != "CNN" and (args.calendar or args.signals not in ("none", "median")):
+        raise ValueError("Interval baselines use either copper alone or a sector median without a calendar.")
     if args.epochs <= 0 or len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         raise ValueError("Use positive epochs and distinct nonnegative seeds.")
     torch.set_num_threads(1)
     with np.load(args.input_dir / "data.npz", allow_pickle=False) as data:
         origins = pd.DatetimeIndex(pd.to_datetime(data["dates"]))
         targets = pd.DatetimeIndex(pd.to_datetime(data["target_dates"]))
-        half = data["x"][:, 5, :].astype(float) / 2
-        truth = np.diff(data["y"].astype(float), axis=1).ravel() / 2
+        features = data["x"]
+        half = features[:, 5, :].astype(float) / 2
+        low, high = features[:, 2, :].astype(float), features[:, 1, :].astype(float)
+        endpoints = data["y"].astype(float)
+        truth = np.diff(endpoints, axis=1).ravel() / 2
     dates_valid = all(d.is_monotonic_increasing and d.is_unique and not d.hasnans
                       for d in (origins, targets))
     if not dates_valid or not (origins < targets).all():
@@ -108,11 +118,16 @@ def run(args):
         stages = load_stages(fold, origins, targets)
         train = stages["T"]
         slots = sector_slots(signed, train, half, truth, args.signals) if signed is not None else None
-        auxiliary = [auxiliary_task(prices, origins[train[0]], origins[train[-1]], key)
-                     for key, prices in exchanges.items()]
-        prediction = fit_fold(half, truth, stages, slots, events, auxiliary,
-                              seeds=args.seeds, epochs=args.epochs,
-                              grouped_short=args.backbone == "grouped-short")
+        samples = [auxiliary_prices(prices, origins[train[0]], origins[train[-1]], key)
+                   for key, prices in exchanges.items()]
+        if args.model == "CNN":
+            prediction = fit_fold(half, truth, stages, slots, events,
+                                  [auxiliary_task(sample) for sample in samples],
+                                  seeds=args.seeds, epochs=args.epochs,
+                                  grouped_short=args.backbone == "grouped-short")
+        else:
+            prediction = fit_interval_fold(args.model, low, high, endpoints, half, truth, stages,
+                                           slots, [auxiliary_intervals(s) for s in samples], args.seeds)
         for stage in ("Cval", "E"):
             ix = stages[stage]
             forecasts.append(pd.DataFrame(dict(fold=fold["fold"], stage=stage, date=origins[ix],
@@ -135,6 +150,8 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=("CNN", *MODELS), default="CNN",
+                        help="Select one model; all write calibrated half-ranges for the same trading CLI.")
     parser.add_argument("--input-dir", type=Path, default=ROOT / "outputs/experiments/width_quantile_20261018",
                         help="Prepared data.npz, protocol.json and, for sector inputs, raw_prefix.csv.")
     parser.add_argument("--output", type=Path, required=True, help="New Cval/E daily prediction CSV.")

@@ -6,6 +6,15 @@ import pandas as pd
 from trading import backtest as trading
 
 
+def test_fold_selection_uses_prior_observations_and_preserves_tie_order():
+    dates = pd.DataFrame({"fold": [1, 1, 2, 2], "stage": ["C", "E", "C", "E"],
+                          "actual_half": [2., 99., 1., 99.], "CRM": [2., 3., 3., 4.],
+                          "CNN": [2., 8., 1., 5.]})
+    chosen, ranks = trading.select_widths(dates, ["CRM", "CNN"])
+    assert chosen.tolist() == [2., 3., 1., 5.]
+    assert ranks.loc[ranks["rank"].eq(1), "strategy"].tolist() == ["CRM", "CNN"]
+
+
 def trading_panel():
     parts = []
     for fold in range(1, 7):

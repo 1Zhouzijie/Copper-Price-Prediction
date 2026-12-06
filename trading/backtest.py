@@ -219,6 +219,45 @@ def summarize(ledger):
     return pd.DataFrame(result)
 
 
+def random_entry(ledger):
+    """Same-budget Bernoulli entry on the common tape, one path across all six folds."""
+    days = ledger.loc[ledger.strategy.eq("S0") & ledger.budget_pct.eq(20)].sort_values("target_date")
+    unit_net = days.net.to_numpy()
+    if not days.target_date.is_unique or len(days) != 1200:
+        raise ValueError("Random entry requires one daily benchmark return for each evaluation date.")
+    results = []
+    for budget in (20, 25):
+        seed, paths = 20261108, 10000
+        rng = np.random.default_rng(seed)
+        blocks = [rng.random((paths, len(block))) < budget / 100 for _, block in days.groupby("fold")]
+        selected = np.column_stack(blocks) & days.direction.ne(0).to_numpy()
+        batches = []
+        for mask in np.array_split(selected, 40):
+            equity = np.ones((len(mask), len(days) + 1))
+            np.cumprod(1 + mask * unit_net, axis=1, out=equity[:, 1:])
+            drawdown = (equity / np.maximum.accumulate(equity, axis=1) - 1).min(axis=1)
+            batches.append(pd.DataFrame(dict(trades=mask.sum(axis=1), cumulative_pct=100*(equity[:, -1]-1),
+                                             max_drawdown_pct=100*drawdown)))
+        quantiles = pd.concat(batches).quantile([.025, .5, .975]).rename_axis("quantile")
+        results.append(quantiles.reset_index().assign(budget_pct=budget, paths=paths, seed=seed))
+    return pd.concat(results, ignore_index=True)
+
+
+def select_widths(panel, candidates):
+    """Choose the lowest preceding 126-day MAE for each fold and apply that choice to both stages."""
+    rankings = []
+    for fold, sample in panel.loc[panel.stage.eq("C")].groupby("fold"):
+        errors = sample[candidates].sub(sample.actual_half, axis=0).abs().mean() * 100
+        ordered = errors.sort_values(kind="stable").rename("mae_pp").rename_axis("strategy").reset_index()
+        rankings.append(ordered.assign(fold=fold, rank=np.arange(1, len(ordered) + 1)))
+    scores = pd.concat(rankings, ignore_index=True)
+    result = pd.Series(index=panel.index, dtype=float)
+    for row in scores.loc[scores["rank"].eq(1)].itertuples():
+        inside = panel.fold.eq(row.fold)
+        result.loc[inside] = panel.loc[inside, row.strategy]
+    return result, scores
+
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
@@ -229,6 +268,11 @@ def main(argv=None):
     parser.add_argument("--width", metavar="NAME=CSV", action="append", default=[],
                         help="Join a frozen CNN forecast to the prepared data; repeat for multiple models")
     parser.add_argument("--widths", nargs="+", help="With --panel, replay these half-range columns")
+    parser.add_argument("--select", nargs="+", metavar="STRATEGY",
+                        help="Compare these widths within one sector and select by prior 126-day MAE. "
+                             "Exact ties favor the first listed candidate.")
+    parser.add_argument("--random-entry", action="store_true",
+                        help="Also simulate 10,000 random-entry paths at 20%% and 25%% budgets.")
     parser.add_argument("--out", type=Path, default=Path("outputs/trading"),
                         help="Directory for accounts, thresholds and daily returns (default: outputs/trading)")
     args = parser.parse_args(argv)
@@ -247,12 +291,23 @@ def main(argv=None):
         panel = pd.read_csv(args.panel)
         widths = args.widths
 
-    ledger, limits = replay(validate(panel, widths), widths)
+    panel = validate(panel, widths)
+    if args.select:
+        if ("validation_selected" in widths or len(set(args.select)) != len(args.select)
+                or not set(args.select).issubset(widths)):
+            parser.error("--select requires distinct supplied widths; validation_selected is reserved.")
+        panel["validation_selected"], scores = select_widths(panel, args.select)
+        widths = [*widths, "validation_selected"]
+    ledger, limits = replay(panel, widths)
     accounts = summarize(ledger)
     args.out.mkdir(parents=True, exist_ok=True)
     accounts.to_csv(args.out / "accounts.csv", index=False)
     limits.to_csv(args.out / "thresholds.csv", index=False)
     ledger.to_csv(args.out / "daily_returns.csv.gz", index=False)
+    if args.select:
+        scores.to_csv(args.out / "validation_ranks.csv", index=False)
+    if args.random_entry:
+        random_entry(ledger).to_csv(args.out / "random_entry.csv", index=False)
 
 
 if __name__ == "__main__":
